@@ -1,0 +1,215 @@
+# Reusable: run a media script from your repository, with its tools and Drive files.
+#
+# Checks out the caller, installs the tools it lists, fetches Drive files if
+# asked, runs the caller's script, then uploads an output folder to Drive if
+# asked. Nothing from the caller is stored in this repository.
+name: Media pipeline
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: A runner label, or a JSON list such as '["self-hosted","linux"]'.
+        type: string
+        default: ubuntu-latest
+      script:
+        description: Path of the script to run, from the working directory. .py, .sh and .js files get their interpreter; anything else must be executable.
+        type: string
+        required: true
+      args:
+        description: Arguments for the script. Parsed by the shell, so treat them as code; never build them from text a contributor controls.
+        type: string
+        default: ""
+      working-directory:
+        description: Folder the script runs in.
+        type: string
+        default: "."
+      tools:
+        description: "Tools to install: ffmpeg node python chrome whisper gh gcloud rclone elevenlabs."
+        type: string
+        default: ""
+      python-version:
+        description: Python version.
+        type: string
+        default: "3.13"
+      node-version:
+        description: Node version.
+        type: string
+        default: "22"
+      node-cache-dependency-path:
+        description: A package-lock.json; turns on the npm cache.
+        type: string
+        default: ""
+      requirements:
+        description: Python requirements file.
+        type: string
+        default: ""
+      whisper-model:
+        description: faster-whisper model.
+        type: string
+        default: small.en
+      drive-manifest:
+        description: A JSON manifest of Drive files to fetch before the script runs.
+        type: string
+        default: ""
+      drive-folder-id:
+        description: A Drive folder to fetch, or the folder that manifest names are relative to.
+        type: string
+        default: ""
+      drive-destination:
+        description: Local folder that fetched files are written under.
+        type: string
+        default: "."
+      upload-folder:
+        description: Local folder or file to upload to Drive after the script succeeds.
+        type: string
+        default: ""
+      upload-folder-id:
+        description: Drive folder to upload into.
+        type: string
+        default: ""
+      drive-dry-run:
+        description: Report the Drive transfers without doing them.
+        type: boolean
+        default: false
+      artifact-name:
+        description: Name of an optional small artifact.
+        type: string
+        default: preview
+      artifact-path:
+        description: File or folder to attach as that artifact, such as a frame sheet. Empty attaches nothing.
+        type: string
+        default: ""
+      artifact-max-mb:
+        description: Refuse an artifact larger than this.
+        type: number
+        default: 10
+      artifact-retention-days:
+        description: How long the artifact is kept.
+        type: number
+        default: 7
+      timeout-minutes:
+        description: Job time limit.
+        type: number
+        default: 60
+    secrets:
+      GOOGLE_OAUTH_TOKEN:
+        description: Token JSON from "rclone authorize drive", for Drive.
+        required: false
+      GOOGLE_OAUTH_CLIENT_ID:
+        description: Your own OAuth client id, if the token was made with one.
+        required: false
+      GOOGLE_OAUTH_CLIENT_SECRET:
+        description: The secret of that OAuth client.
+        required: false
+      GOOGLE_SA_JSON:
+        description: A service account key for Drive, used when there is no OAuth token.
+        required: false
+      ELEVENLABS_API_KEY:
+        description: Given to the script's environment only.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: run
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The actions beside this workflow, from the same commit as the workflow.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-cd-templates
+          persist-credentials: false
+
+      - name: Set up the tools
+        if: inputs.tools != ''
+        uses: ./.ci-cd-templates/actions/setup-media-toolchain
+        with:
+          tools: ${{ inputs.tools }}
+          python-version: ${{ inputs.python-version }}
+          node-version: ${{ inputs.node-version }}
+          node-cache-dependency-path: ${{ inputs.node-cache-dependency-path }}
+          requirements: ${{ inputs.requirements }}
+          whisper-model: ${{ inputs.whisper-model }}
+
+      - name: Fetch from Drive
+        if: inputs.drive-manifest != '' || inputs.drive-folder-id != ''
+        uses: ./.ci-cd-templates/actions/drive-transfer
+        with:
+          mode: fetch
+          manifest: ${{ inputs.drive-manifest }}
+          folder-id: ${{ inputs.drive-folder-id }}
+          destination: ${{ inputs.drive-destination }}
+          dry-run: ${{ inputs.drive-dry-run }}
+          oauth-token: ${{ secrets.GOOGLE_OAUTH_TOKEN }}
+          oauth-client-id: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          service-account-json: ${{ secrets.GOOGLE_SA_JSON }}
+
+      - name: Run the script
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          SCRIPT: ${{ inputs.script }}
+          SCRIPT_ARGS: ${{ inputs.args }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$SCRIPT" ]; then
+            echo "::error::No script at $SCRIPT in $PWD"
+            exit 1
+          fi
+          eval "set -- $SCRIPT_ARGS"
+          case "$SCRIPT" in
+            *.py) exec "$(command -v python || command -v python3)" "$SCRIPT" "$@" ;;
+            *.sh) exec bash "$SCRIPT" "$@" ;;
+            *.js | *.mjs | *.cjs) exec node "$SCRIPT" "$@" ;;
+            /*) exec "$SCRIPT" "$@" ;;
+            *) exec "./$SCRIPT" "$@" ;;
+          esac
+
+      - name: Upload to Drive
+        if: inputs.upload-folder != ''
+        uses: ./.ci-cd-templates/actions/drive-transfer
+        with:
+          mode: upload
+          source: ${{ inputs.upload-folder }}
+          destination-folder-id: ${{ inputs.upload-folder-id }}
+          dry-run: ${{ inputs.drive-dry-run }}
+          oauth-token: ${{ secrets.GOOGLE_OAUTH_TOKEN }}
+          oauth-client-id: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          service-account-json: ${{ secrets.GOOGLE_SA_JSON }}
+
+      - name: Check the artifact size
+        if: inputs.artifact-path != ''
+        env:
+          ARTIFACT_PATH: ${{ inputs.artifact-path }}
+          MAX_MB: ${{ inputs.artifact-max-mb }}
+        run: |
+          set -euo pipefail
+          if [ ! -e "$ARTIFACT_PATH" ]; then
+            echo "::error::Nothing at $ARTIFACT_PATH to attach."
+            exit 1
+          fi
+          kb=$(du -sk "$ARTIFACT_PATH" | cut -f1)
+          if [ "$kb" -gt $((MAX_MB * 1024)) ]; then
+            echo "::error::The artifact is ${kb} KB, over the ${MAX_MB} MB limit."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.artifact-path != ''
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact-retention-days }}

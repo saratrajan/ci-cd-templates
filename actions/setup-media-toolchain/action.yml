@@ -1,0 +1,139 @@
+name: Set up the media toolchain
+description: Install pinned media tools, chosen by name, and keep them between runs (Linux x64).
+
+inputs:
+  tools:
+    description: "Any of: ffmpeg node python chrome whisper gh gcloud rclone elevenlabs (spaces, commas or lines)."
+    required: true
+  node-version:
+    description: Node version, when tools has node.
+    default: "22"
+  node-cache-dependency-path:
+    description: A package-lock.json in your repository; turns on the npm cache.
+    default: ""
+  python-version:
+    description: Python version, when tools has python, whisper or elevenlabs.
+    default: "3.13"
+  requirements:
+    description: A requirements file in your repository, installed into the virtual environment.
+    default: ""
+  whisper-model:
+    description: faster-whisper model to have ready, when tools has whisper.
+    default: small.en
+  whisper-revision:
+    description: Model revision. Empty uses the pinned one for tiny.en, base.en and small.en.
+    default: ""
+  cache-dir:
+    description: Where the tools are kept. Empty means ~/.cache/media-toolchain.
+    default: ""
+
+outputs:
+  cache-dir:
+    description: The folder that holds the tools.
+    value: ${{ steps.install.outputs.cache-dir }}
+  ffmpeg:
+    description: Path to ffmpeg.
+    value: ${{ steps.install.outputs.ffmpeg }}
+  ffprobe:
+    description: Path to ffprobe.
+    value: ${{ steps.install.outputs.ffprobe }}
+  ffmpeg-version:
+    description: ffmpeg version.
+    value: ${{ steps.install.outputs.ffmpeg-version }}
+  node-version:
+    description: Node version.
+    value: ${{ steps.install.outputs.node-version }}
+  python:
+    description: Path to the Python of the virtual environment.
+    value: ${{ steps.install.outputs.python }}
+  python-version:
+    description: Python version.
+    value: ${{ steps.install.outputs.python-version }}
+  venv:
+    description: The virtual environment folder.
+    value: ${{ steps.install.outputs.venv }}
+  chrome-path:
+    description: Path to chrome-headless-shell (also in CHROME_HEADLESS_SHELL).
+    value: ${{ steps.install.outputs.chrome-path }}
+  chrome-version:
+    description: Chrome version.
+    value: ${{ steps.install.outputs.chrome-version }}
+  whisper-model:
+    description: The model name.
+    value: ${{ steps.install.outputs.whisper-model }}
+  whisper-model-dir:
+    description: The model folder (also in WHISPER_MODEL_DIR).
+    value: ${{ steps.install.outputs.whisper-model-dir }}
+  gh-version:
+    description: GitHub CLI version.
+    value: ${{ steps.install.outputs.gh-version }}
+  gcloud-version:
+    description: Google Cloud CLI version.
+    value: ${{ steps.install.outputs.gcloud-version }}
+  rclone:
+    description: Path to rclone.
+    value: ${{ steps.install.outputs.rclone }}
+  rclone-version:
+    description: rclone version.
+    value: ${{ steps.install.outputs.rclone-version }}
+  elevenlabs-version:
+    description: ElevenLabs Python SDK version.
+    value: ${{ steps.install.outputs.elevenlabs-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Plan
+      id: plan
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        CACHE_DIR: ${{ inputs.cache-dir }}
+        REQUIREMENTS: ${{ inputs.requirements }}
+        WHISPER_MODEL: ${{ inputs.whisper-model }}
+        WHISPER_REVISION: ${{ inputs.whisper-revision }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh" plan
+
+    - uses: actions/setup-node@v7
+      if: steps.plan.outputs.node == 'true'
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.node-cache-dependency-path != '' && 'npm' || '' }}
+        cache-dependency-path: ${{ inputs.node-cache-dependency-path }}
+        package-manager-cache: false
+
+    - uses: actions/setup-python@v7
+      id: python
+      if: steps.plan.outputs.python == 'true'
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Cache key
+      id: key
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        REQUIREMENTS: ${{ inputs.requirements }}
+        WHISPER_MODEL: ${{ inputs.whisper-model }}
+        WHISPER_REVISION: ${{ inputs.whisper-revision }}
+        PYTHON_VERSION: ${{ steps.python.outputs.python-version }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh" key
+
+    # A self-hosted runner keeps its disk, so only GitHub-hosted runners need this.
+    - uses: actions/cache@v6
+      if: runner.environment == 'github-hosted'
+      with:
+        path: ${{ steps.plan.outputs.dir }}
+        key: media-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.key.outputs.key }}
+
+    - name: Install
+      id: install
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        CACHE_DIR: ${{ inputs.cache-dir }}
+        REQUIREMENTS: ${{ inputs.requirements }}
+        WHISPER_MODEL: ${{ inputs.whisper-model }}
+        WHISPER_REVISION: ${{ inputs.whisper-revision }}
+        PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh" install

@@ -1,0 +1,75 @@
+name: Drive transfer
+description: Fetch files from Google Drive or upload to it with rclone, with size and checksum checks.
+
+inputs:
+  mode:
+    description: fetch or upload.
+    required: true
+  oauth-token:
+    description: >-
+      The token JSON printed by "rclone authorize drive". Takes priority over
+      service-account-json. Pass it from a secret.
+    default: ""
+  oauth-client-id:
+    description: Your own OAuth client id, if the token was made with one.
+    default: ""
+  oauth-client-secret:
+    description: The secret of that OAuth client. Pass it from a secret.
+    default: ""
+  service-account-json:
+    description: >-
+      A Google service account key. Pass it from a secret. A service account
+      can read folders shared with it, but cannot upload into a My Drive
+      folder (it has no storage quota); upload to a shared drive, or use
+      oauth-token.
+    default: ""
+  manifest:
+    description: "fetch: path to a JSON manifest in your repository."
+    default: ""
+  folder-id:
+    description: "fetch: the folder to copy, or the folder that manifest names are relative to."
+    default: ""
+  destination:
+    description: "fetch: local folder the files are written under."
+    default: "."
+  source:
+    description: "upload: local file or folder to upload."
+    default: ""
+  destination-folder-id:
+    description: "upload: the Drive folder to upload into."
+    default: ""
+  dry-run:
+    description: Check the inputs and report what would be copied. Needs no credentials.
+    default: "false"
+
+outputs:
+  files:
+    description: How many files were fetched or uploaded.
+    value: ${{ steps.transfer.outputs.files }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install rclone
+      if: inputs.dry-run != 'true'
+      shell: bash
+      env:
+        TOOLS: rclone
+      run: bash "$GITHUB_ACTION_PATH/../setup-media-toolchain/install.sh" install
+
+    - name: Transfer
+      id: transfer
+      shell: bash
+      env:
+        DT_MODE: ${{ inputs.mode }}
+        DT_OAUTH_TOKEN: ${{ inputs.oauth-token }}
+        DT_OAUTH_CLIENT_ID: ${{ inputs.oauth-client-id }}
+        DT_OAUTH_CLIENT_SECRET: ${{ inputs.oauth-client-secret }}
+        DT_SERVICE_ACCOUNT_JSON: ${{ inputs.service-account-json }}
+        DT_MANIFEST: ${{ inputs.manifest }}
+        DT_FOLDER_ID: ${{ inputs.folder-id }}
+        DT_DESTINATION: ${{ inputs.destination }}
+        DT_SOURCE: ${{ inputs.source }}
+        DT_DESTINATION_FOLDER_ID: ${{ inputs.destination-folder-id }}
+        DT_DRY_RUN: ${{ inputs.dry-run }}
+      run: python3 "$GITHUB_ACTION_PATH/drive_transfer.py"

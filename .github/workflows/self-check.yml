@@ -52,7 +52,7 @@ jobs:
     name: Template · Python lint
     uses: ./.github/workflows/lint-python.yml
     with:
-      paths: tests/fixtures/python-pkg
+      paths: tests/fixtures/python-pkg tests/unit actions
 
   test-python:
     name: Template · Python tests
@@ -113,3 +113,100 @@ jobs:
     with:
       tag: v1.0.0
       dry-run: true
+
+  media-pipeline:
+    name: Template · media pipeline
+    uses: ./.github/workflows/media-pipeline.yml
+    with:
+      runs-on: '["ubuntu-latest"]'   # the list form a self-hosted runner uses
+      tools: ffmpeg chrome python
+      requirements: tests/fixtures/media/requirements.txt
+      script: tests/fixtures/media/make.sh
+      args: out
+      drive-manifest: tests/fixtures/drive/manifest.json
+      upload-folder: out
+      upload-folder-id: example-folder-id
+      drive-dry-run: true
+      artifact-name: fixture-frame
+      artifact-path: out/frame.png
+
+  media-toolchain:
+    name: Action · media toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install every tool
+        id: tools
+        uses: ./actions/setup-media-toolchain
+        with:
+          tools: ffmpeg node python chrome whisper gh gcloud rclone elevenlabs
+          requirements: tests/fixtures/media/requirements.txt
+          whisper-model: tiny.en
+      - name: Each tool answers at its pinned version
+        env:
+          GH_PIN: ${{ steps.tools.outputs.gh-version }}
+          RCLONE_PIN: ${{ steps.tools.outputs.rclone-version }}
+          GCLOUD_PIN: ${{ steps.tools.outputs.gcloud-version }}
+        run: |
+          set -euo pipefail
+          source actions/setup-media-toolchain/versions.env
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          node --version
+          gh --version | grep -F "$GH_PIN"
+          rclone version | grep -F "v$RCLONE_PIN"
+          gcloud --version | grep -F "$GCLOUD_PIN"
+          "$CHROME_HEADLESS_SHELL" --version
+          python -c 'import elevenlabs, six, faster_whisper'
+          python -c 'import os; from faster_whisper import WhisperModel; WhisperModel(os.environ["WHISPER_MODEL_DIR"], device="cpu", compute_type="int8")'
+      - name: Install again, which must reuse everything
+        uses: ./actions/setup-media-toolchain
+        with:
+          tools: ffmpeg chrome python
+          requirements: tests/fixtures/media/requirements.txt
+
+  drive-transfer:
+    name: Action · Drive transfer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests/unit -v
+      - name: Fetch, dry run
+        uses: ./actions/drive-transfer
+        with:
+          mode: fetch
+          manifest: tests/fixtures/drive/manifest.json
+          dry-run: "true"
+      - name: Upload, dry run
+        uses: ./actions/drive-transfer
+        with:
+          mode: upload
+          source: tests/fixtures/drive
+          destination-folder-id: example-folder-id
+          dry-run: "true"
+
+  runner-setup:
+    name: Runner setup script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dry run
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04
+          bash /repo/runner/setup-ubuntu.sh
+          --url https://github.com/example/private-repo --dry-run
+      # Twice, to show it is safe to rerun; then the tools run as the runner
+      # user, to show the base packages are enough for them.
+      - name: Set up to the point of registration
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash -euo pipefail -c '
+            setup() {
+              bash /repo/runner/setup-ubuntu.sh --url https://github.com/example/private-repo \
+                --swap-size 0 --no-register
+            }
+            setup
+            setup
+            runuser -u gha-runner -- env HOME=/home/gha-runner TOOLS="ffmpeg chrome rclone" \
+              bash /repo/actions/setup-media-toolchain/install.sh install
+          '
