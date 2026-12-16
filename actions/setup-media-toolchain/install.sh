@@ -215,7 +215,8 @@ PY
 install_tools() {
   [ "$(uname -sm)" = "Linux x86_64" ] || fail "Only Linux x64 is supported."
   mkdir -p "$CACHE"
-  rm -rf "$CACHE"/tmp.*
+  # Leftovers of an interrupted run; newer ones may belong to a run in progress.
+  find "$CACHE" -maxdepth 1 -name 'tmp.*' -mmin +120 -exec rm -rf {} +
   [ -n "${GITHUB_ENV:-}" ] || : > "$CACHE/env.sh"
   output cache-dir "$CACHE"
 
