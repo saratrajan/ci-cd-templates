@@ -1,0 +1,6 @@
+# GitHub added job.workflow_repository and job.workflow_sha after the newest
+# actionlint release, which therefore does not know them yet.
+paths:
+  .github/workflows/media-pipeline.yml:
+    ignore:
+      - 'property "workflow_(sha|repository)" is not defined'

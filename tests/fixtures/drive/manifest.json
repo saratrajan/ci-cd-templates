@@ -1,0 +1,7 @@
+{
+  "folder_id": "example-folder-id",
+  "files": [
+    { "id": "example-file-id", "dest": "assets/by-id.bin", "size": 1 },
+    { "name": "sub/by-name.bin" }
+  ]
+}
