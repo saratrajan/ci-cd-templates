@@ -487,7 +487,7 @@ sudo bash setup-ubuntu.sh --url https://github.com/OWNER/PRIVATE-REPO --labels b
 
 It asks for the registration token (Settings, Actions, Runners, New runner), or
 reads `RUNNER_TOKEN` (use `sudo --preserve-env=RUNNER_TOKEN`). It installs the
-base packages, makes a swap file when RAM is small, creates the `gha-runner`
+base packages (including `tesseract-ocr`, for checks that read text off rendered frames), makes a swap file when RAM is small, creates the `gha-runner`
 account, and installs the runner as a systemd service. Running it again skips
 what is done. Tools such as ffmpeg come from `setup-media-toolchain`.
 

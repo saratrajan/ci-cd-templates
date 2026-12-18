@@ -15,13 +15,15 @@ set -euo pipefail
 RUNNER_VERSION_PINNED=2.339.1
 RUNNER_SHA256_PINNED=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 
-# Base packages only: what the runner itself and a headless browser need.
+# Base packages only: what the runner itself, a headless browser and checks on its renders need.
+# tesseract-ocr reads text off rendered frames (a media check can find text that should not be on screen).
 PACKAGES=(
   ca-certificates curl git jq tar unzip xz-utils
   libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo2 libcups2t64
   libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0
   libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3
   libxkbcommon0 libxrandr2 libatomic1 fonts-liberation fonts-noto-color-emoji
+  tesseract-ocr
 )
 
 url=""
