@@ -22,6 +22,24 @@ the categories are in the file names: `lint-`, `test-`, `build-`, `scan-` and
 | [`lint-yaml.yml`](.github/workflows/lint-yaml.yml) | yamllint | `.yamllint`, `.yamllint.yaml` or `.yamllint.yml`; without one, a moderate built-in set |
 | [`lint-json.yml`](.github/workflows/lint-json.yml) | Python's JSON parser | none; it checks syntax and repeated keys, not style |
 
+### Review
+
+| Workflow | Tools | What it does |
+| --- | --- | --- |
+| [`review-reviewdog.yml`](.github/workflows/review-reviewdog.yml) | reviewdog with actionlint, ShellCheck, hadolint, yamllint, misspell, ruff and Semgrep | Posts findings as inline review comments on a pull request, only on the lines it changes. Each tool runs only when the repository has files of its kind. Advisory by default (`fail-level: none`) |
+
+A caller needs `pull-requests: write`:
+
+```yaml
+on: pull_request
+jobs:
+  review:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: saratrajan/ci-cd-templates/.github/workflows/review-reviewdog.yml@v1.3.0
+```
+
 ### Test and build
 
 | Workflow | What it does |
