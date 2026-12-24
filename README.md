@@ -26,7 +26,7 @@ the categories are in the file names: `lint-`, `test-`, `build-`, `scan-` and
 
 | Workflow | Tools | What it does |
 | --- | --- | --- |
-| [`review-reviewdog.yml`](.github/workflows/review-reviewdog.yml) | reviewdog with actionlint, ShellCheck, hadolint, yamllint, misspell, ruff and Semgrep | Posts findings as inline review comments on a pull request, only on the lines it changes. Each tool runs only when the repository has files of its kind. Advisory by default (`fail-level: none`) |
+| [`review-reviewdog.yml`](.github/workflows/review-reviewdog.yml) | reviewdog with actionlint, ShellCheck, hadolint, yamllint, misspell, ruff and Semgrep | Posts findings as inline review comments on a pull request, only on the lines it changes. Each tool runs only when the repository has files of its kind. Advisory by default (`fail-level: none`). Without a yamllint settings file in the repository, yamllint uses the same rules as `lint-yaml.yml` |
 
 A caller needs `pull-requests: write`:
 
