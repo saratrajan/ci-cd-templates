@@ -1,0 +1,156 @@
+# Reusable: review a pull request with linters and post the findings as inline
+# review comments through reviewdog. No AI and no paid service: every tool here
+# is free and runs on the GitHub-hosted runner.
+#
+# Each check runs only when the repository has files of its kind, so one caller
+# workflow fits every repository. With filter-mode "added" (the default) only
+# lines the pull request adds or changes are commented on, so old code does not
+# flood a new pull request.
+#
+# The calling job must grant "contents: read" and "pull-requests: write"
+# (reviewdog posts the review comments with the caller's GITHUB_TOKEN).
+name: Review (reviewdog)
+
+on:
+  workflow_call:
+    inputs:
+      filter-mode:
+        description: "Which lines get comments: added, diff_context, file or nofilter."
+        type: string
+        default: added
+      fail-level:
+        description: The least serious finding that fails the job (none, any, info, warning, error). "none" keeps the review advisory.
+        type: string
+        default: none
+      semgrep-config:
+        description: Semgrep rule set (a registry name such as p/default, or a path in your repository). Empty skips Semgrep.
+        type: string
+        default: p/default
+      spelling:
+        description: Comment on misspelled English words.
+        type: boolean
+        default: true
+      yaml:
+        description: Run yamllint on YAML files. Uses your yamllint settings file, or the rules of lint-yaml.yml if you have none.
+        type: boolean
+        default: true
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  reviewdog:
+    name: reviewdog
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ inputs.runs-on }}
+    env:
+      REVIEWDOG_GITHUB_API_TOKEN: ${{ github.token }}
+      FILTER_MODE: ${{ inputs.filter-mode }}
+      FAIL_LEVEL: ${{ inputs.fail-level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: List the changed files
+        id: changed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --quiet --depth=1 origin "$BASE_REF"
+          git diff --name-only --diff-filter=ACMR FETCH_HEAD HEAD > "$RUNNER_TEMP/changed.txt"
+          grep -E '\.py$' "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/changed-py.txt" || true
+          echo "count=$(wc -l < "$RUNNER_TEMP/changed.txt")" >> "$GITHUB_OUTPUT"
+          echo "py=$(wc -l < "$RUNNER_TEMP/changed-py.txt")" >> "$GITHUB_OUTPUT"
+
+      - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f  # v1.5.0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        if: steps.changed.outputs.count != '0'
+        with:
+          python-version: "3.13"
+
+      - name: Workflows (actionlint)
+        if: hashFiles('.github/workflows/*.yml', '.github/workflows/*.yaml') != ''
+        uses: reviewdog/action-actionlint@d45c560fb3782db3d1dfa463ee1922f9ece3efa5  # v1.85.3
+        with:
+          reporter: github-pr-review
+          filter_mode: ${{ inputs.filter-mode }}
+          fail_level: ${{ inputs.fail-level }}
+
+      - name: Shell (ShellCheck)
+        if: hashFiles('**/*.sh', '**/*.bash') != ''
+        uses: reviewdog/action-shellcheck@39385a63cdff3dd57980aa2de7b02d88b9c5a2c8  # v1.36.0
+        with:
+          reporter: github-pr-review
+          filter_mode: ${{ inputs.filter-mode }}
+          fail_level: ${{ inputs.fail-level }}
+          pattern: |
+            *.sh
+            *.bash
+
+      - name: Dockerfiles (hadolint)
+        if: hashFiles('**/Dockerfile', '**/Dockerfile.*', '**/*.Dockerfile') != ''
+        uses: reviewdog/action-hadolint@51420894b1014f78e75ada23c1a2732291ffc774  # v1.58.0
+        with:
+          reporter: github-pr-review
+          filter_mode: ${{ inputs.filter-mode }}
+          fail_level: ${{ inputs.fail-level }}
+
+      # Without a settings file of its own, a repository gets the same rules as
+      # lint-yaml.yml: yamllint's defaults flag ordinary workflow files.
+      - name: Default yamllint rules
+        if: inputs.yaml && hashFiles('.yamllint', '.yamllint.yaml', '.yamllint.yml') == ''
+        run: |
+          cat > .yamllint <<'RULES'
+          extends: default
+          rules:
+            line-length: disable
+            document-start: disable
+            truthy:
+              check-keys: false
+            comments:
+              min-spaces-from-content: 1
+          RULES
+
+      - name: YAML (yamllint)
+        if: inputs.yaml && hashFiles('**/*.yml', '**/*.yaml') != ''
+        uses: reviewdog/action-yamllint@884438037f62a3a1f821cb725a50a08e1e1af9b0  # v1.26.4
+        with:
+          reporter: github-pr-review
+          filter_mode: ${{ inputs.filter-mode }}
+          fail_level: ${{ inputs.fail-level }}
+
+      - name: Spelling (misspell)
+        if: inputs.spelling
+        uses: reviewdog/action-misspell@e7d3587f2dc1c4648266ac00a4ab7142273e8300  # v1.31.2
+        with:
+          reporter: github-pr-review
+          filter_mode: ${{ inputs.filter-mode }}
+          fail_level: ${{ inputs.fail-level }}
+          locale: US
+
+      - name: Python (ruff)
+        if: steps.changed.outputs.py != '0'
+        run: |
+          pip install --quiet ruff
+          xargs -r -a "$RUNNER_TEMP/changed-py.txt" -d '\n' \
+            ruff check --exit-zero --output-format rdjson \
+            | reviewdog -f=rdjson -name=ruff -reporter=github-pr-review \
+                -filter-mode="$FILTER_MODE" -fail-level="$FAIL_LEVEL"
+
+      - name: Code and security (Semgrep)
+        if: inputs.semgrep-config != '' && steps.changed.outputs.count != '0'
+        env:
+          SEMGREP_CONFIG: ${{ inputs.semgrep-config }}
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          pip install --quiet semgrep
+          xargs -r -a "$RUNNER_TEMP/changed.txt" -d '\n' \
+            semgrep scan --quiet --config "$SEMGREP_CONFIG" --sarif --output "$RUNNER_TEMP/semgrep.sarif" || true
+          [ -s "$RUNNER_TEMP/semgrep.sarif" ] || exit 0
+          reviewdog -f=sarif -name=semgrep -reporter=github-pr-review \
+            -filter-mode="$FILTER_MODE" -fail-level="$FAIL_LEVEL" < "$RUNNER_TEMP/semgrep.sarif"
